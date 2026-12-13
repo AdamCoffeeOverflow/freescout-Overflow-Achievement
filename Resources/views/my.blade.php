@@ -4,6 +4,7 @@
 
 @section('content')
 <div class="container oa-page">
+    @include('overflowachievement::partials.workspace_nav')
     <div class="row">
         <div class="col-xs-12">
             <div class="oa-hero">
@@ -40,7 +41,7 @@
                         <span class="oa-pill">{{ __('Notes') }}: {{ (int)($stat->notes_count ?? 0) }}</span>
                     </div>
                 </div>
-                <div class="oa-bar"><span style="width: {{ $progress }}%"></span></div>
+                <div class="oa-bar" role="progressbar" aria-label="{{ __('XP to next level') }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progress }}"><span style="width: {{ $progress }}%"></span></div>
             </div>
 
             <div class="oa-stat-grid">
@@ -108,7 +109,7 @@
                                     <div class="oa-recent-quote">“{{ $row->display_quote_text }}”</div>
                                 @endif
                             </div>
-                            <div class="oa-recent-date">{{ (!empty($row->unlocked_at) && method_exists($row->unlocked_at, 'translatedFormat')) ? $row->unlocked_at->translatedFormat('j M') : (method_exists($row->unlocked_at, 'format') ? $row->unlocked_at->format('Y-m-d') : '') }}</div>
+                            <div class="oa-recent-date">{{ (!empty($row->unlocked_at) && method_exists($row->unlocked_at, 'translatedFormat')) ? $row->unlocked_at->translatedFormat('j M') : (!empty($row->unlocked_at) && method_exists($row->unlocked_at, 'format') ? $row->unlocked_at->format('Y-m-d') : '') }}</div>
                         </div>
                     @empty
                         <div class="alert alert-info">{{ __('No achievements yet — go close something heroic.') }}</div>

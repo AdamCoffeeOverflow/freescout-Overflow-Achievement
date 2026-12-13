@@ -6,23 +6,22 @@ trait RegistersOverflowAchievementAssets
 {
     protected function registerAssets(): void
     {
-        \Eventy::addFilter('javascripts', function ($javascripts) {
-            if (!$this->shouldLoadFrontendAssets()) {
-                return $javascripts;
+        // Use versioned URLs rather than stale Minify bundles after module updates.
+        \Eventy::addAction('layout.head', function () {
+            if ($this->shouldLoadFrontendAssets()) {
+                echo '<link rel="stylesheet" href="'.e($this->frontendAssetUrl('css/module.css')).'">';
             }
-
-            $javascripts[] = \Module::getPublicPath(OVERFLOWACHIEVEMENT_MODULE).'/js/module.js';
-            return $javascripts;
-        });
-
-        \Eventy::addFilter('stylesheets', function ($stylesheets) {
-            if (!$this->shouldLoadFrontendAssets()) {
-                return $stylesheets;
+        }, 20);
+        \Eventy::addAction('layout.body_bottom', function () {
+            if ($this->shouldLoadFrontendAssets()) {
+                echo '<script defer src="'.e($this->frontendAssetUrl('js/module.js')).'"></script>';
             }
+        }, 20);
+    }
 
-            $stylesheets[] = \Module::getPublicPath(OVERFLOWACHIEVEMENT_MODULE).'/css/module.css';
-            return $stylesheets;
-        });
+    protected function frontendAssetUrl(string $path): string
+    {
+        return asset(rtrim(\Module::getPublicPath(OVERFLOWACHIEVEMENT_MODULE), '/').'/'.$path).'?v=2.0.17';
     }
 
     protected function shouldLoadFrontendAssets(): bool
@@ -37,8 +36,8 @@ trait RegistersOverflowAchievementAssets
 
         $enabled = $this->moduleEnabled();
         $path = '/' . ltrim(request()->path() ?? '', '/');
-        $isSettings = strpos($path, '/settings/') !== false
-            && (strpos($path, '/achievement') !== false || (request()->get('section') === 'achievement'));
+        $isSettings = request()->route('section') === 'achievement'
+            || $path === '/app-settings/achievement';
         $isModuleArea = strpos($path, '/overflowachievement') !== false;
 
         return $enabled || $isSettings || $isModuleArea;

@@ -279,8 +279,12 @@ function ensureToastWrap() {
   }
 
 
+  function prefersReducedMotion() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
   function shouldCelebrate(item) {
-    if (!item) return false;
+    if (!item || prefersReducedMotion()) return false;
     if (!window.OVERFLOWACHIEVEMENT_EFFECT || window.OVERFLOWACHIEVEMENT_EFFECT === 'off') return false;
     return true;
   }
@@ -296,6 +300,7 @@ function ensureToastWrap() {
   }
 
   function confettiBurst() {
+    if (prefersReducedMotion()) return;
     // Tiny, dependency-free confetti (DOM nodes). Anchored near the toast so it's always visible.
     var root = document.createElement('div');
     root.className = 'oa-confetti';
@@ -327,6 +332,7 @@ function ensureToastWrap() {
   }
 
   function fireworksBurst() {
+    if (prefersReducedMotion()) return;
     // "Fireworks"-ish sparkle burst. Lightweight radial particles.
     var root = document.createElement('div');
     root.className = 'oa-fireworks';
@@ -1541,21 +1547,34 @@ function addToBatch(items, stat, prevStat) {
       $wrap.find(href).addClass('active oa-active');
     });
 
-    // Trophy grid filters (works even when page is injected via AJAX).
+    // Combine status and text filtering without rebuilding the trophy cards.
+    function filterTrophies() {
+      var $grid = $('#oa-trophy-grid');
+      if (!$grid.length) return;
+      var filter = $('.oa-filter-btn.active').data('oaFilter') || 'all';
+      var query = String($('#oa-trophy-search').val() || '').trim().toLocaleLowerCase();
+      var count = 0;
+      var $cards = $grid.find('.oa-card');
+      $cards.each(function () {
+        var $card = $(this);
+        var haystack = [$card.attr('data-oa-title'), $card.attr('data-oa-desc'),
+          $card.attr('data-oa-trigger-label'), $card.attr('data-oa-rarity')].join(' ').toLocaleLowerCase();
+        var visible = (filter === 'all' || String($card.data('oaState')) === String(filter))
+          && (!query || haystack.indexOf(query) !== -1);
+        $card.toggle(visible);
+        if (visible) count++;
+      });
+      $('#oa-filter-count').text(count + ' / ' + $cards.length);
+      $('#oa-filter-empty').toggleClass('hidden', count !== 0);
+    }
     $(document).off('click.oaFilter').on('click.oaFilter', '.oa-filter-btn', function (e) {
       e.preventDefault();
-      var filter = $(this).data('oaFilter') || 'all';
-      $('.oa-filter-btn').removeClass('active');
-      $(this).addClass('active');
-      $('#oa-trophy-grid .oa-card').each(function () {
-        var st = $(this).data('oaState');
-        if (filter === 'all' || String(st) === String(filter)) {
-          $(this).show();
-        } else {
-          $(this).hide();
-        }
-      });
+      $('.oa-filter-btn').removeClass('active').attr('aria-pressed', 'false');
+      $(this).addClass('active').attr('aria-pressed', 'true');
+      filterTrophies();
     });
+    $(document).off('input.oaSearch').on('input.oaSearch', '#oa-trophy-search', filterTrophies);
+    filterTrophies();
 
     // Icon pack toggle
     $(document).off('click.oaIconPackToggle').on('click.oaIconPackToggle', '.oa-icon-pack-toggle', function (e) {
@@ -1976,6 +1995,8 @@ function addToBatch(items, stat, prevStat) {
   }
 
   function init() {
+    if (window.__oa_initialized) return;
+    window.__oa_initialized = true;
     initUserInteractionFlag();
 
     // Guest/login pages must never call authenticated module endpoints.
@@ -2013,12 +2034,16 @@ function addToBatch(items, stat, prevStat) {
   function oaInitAchievementModal() {
     var grid = document.getElementById('oa-trophy-grid');
     var modal = document.getElementById('oa-ach-modal');
-    if (!grid || !modal) return;
+    if (!grid || !modal || modal.getAttribute('data-oa-initialized') === '1') return;
+    modal.setAttribute('data-oa-initialized', '1');
+    var returnFocus = null;
 
     function closeModal() {
       modal.style.display = 'none';
       modal.setAttribute('aria-hidden', 'true');
       try { document.body.classList.remove('oa-modal-open'); } catch (e) {}
+      if (returnFocus && document.body.contains(returnFocus)) returnFocus.focus();
+      returnFocus = null;
     }
 
     function getSlot(sel) {
@@ -2027,6 +2052,7 @@ function addToBatch(items, stat, prevStat) {
 
     function openFromCard(card) {
       if (!card) return;
+      returnFocus = card;
       var iconType = (card.getAttribute('data-oa-icon-type') || 'img').toLowerCase();
       var iconValue = card.getAttribute('data-oa-icon-value') || 'icon_001.png';
       var rarity = (card.getAttribute('data-oa-rarity') || 'common').toLowerCase();
@@ -2140,6 +2166,8 @@ function addToBatch(items, stat, prevStat) {
       modal.style.display = 'flex';
       modal.setAttribute('aria-hidden', 'false');
       try { document.body.classList.add('oa-modal-open'); } catch (e2) {}
+      var close = modal.querySelector('[data-oa-modal-close]');
+      if (close) close.focus();
     }
 
     grid.addEventListener('click', function (e) {
@@ -2168,10 +2196,25 @@ function addToBatch(items, stat, prevStat) {
     });
 
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && modal.style.display !== 'none') {
+      if (!document.body.contains(modal) || modal.getAttribute('aria-hidden') !== 'false') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
         closeModal();
+      } else if (e.key === 'Tab') {
+        var focusable = modal.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), [tabindex="0"]');
+        if (!focusable.length) return;
+        var first = focusable[0], last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault(); last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault(); first.focus();
+        }
       }
     });
   }
-  document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 })();

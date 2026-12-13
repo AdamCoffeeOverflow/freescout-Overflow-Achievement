@@ -1,0 +1,56 @@
+name: Validate module
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  syntax-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP syntax
+        run: find . -type f -name '*.php' ! -name '*.blade.php' -print0 | xargs -0 -n1 php -l
+      - name: Service regression tests
+        run: php tests/regression.php
+      - name: JavaScript syntax
+        run: node --check Public/js/module.js
+      - name: Validate locale JSON and version
+        run: |
+          set -euo pipefail
+          test "$(jq -r .version module.json)" = "$(tr -d '\r\n' < version.txt)"
+          find Resources/lang -name '*.json' -print0 | xargs -0 -n1 jq empty
+      - name: Check module archive
+        run: |
+          git archive --format=zip --prefix=OverflowAchievement/ --output=OverflowAchievement.zip HEAD -- Config Database Entities Http LICENSE NOTICE.txt Providers Public README.md Resources SECURITY.md Services Support composer.json module.json start.php version.txt CHANGELOG.md docs
+          unzip -t OverflowAchievement.zip
+
+  publish:
+    needs: syntax-and-package
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: overflowachievement-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish immutable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < version.txt)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(jq -r .version module.json)" = "$version"
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "Release $version already exists; refusing to overwrite."
+            exit 0
+          fi
+          git archive --format=zip --prefix=OverflowAchievement/ --output=OverflowAchievement.zip HEAD -- Config Database Entities Http LICENSE NOTICE.txt Providers Public README.md Resources SECURITY.md Services Support composer.json module.json start.php version.txt CHANGELOG.md docs
+          unzip -t OverflowAchievement.zip
+          sha256sum OverflowAchievement.zip > checksums.sha256
+          gh release create "$version" OverflowAchievement.zip checksums.sha256 --target "$GITHUB_SHA" --title "Overflow Achievement $version" --notes-file <(awk '/^## / {if (++n == 2) exit; next} n == 1' CHANGELOG.md)

@@ -4,6 +4,7 @@
 
 @section('content')
 <div class="container oa-page">
+    @include('overflowachievement::partials.workspace_nav')
     <div class="row">
         <div class="col-xs-12">
             <div class="oa-hero">

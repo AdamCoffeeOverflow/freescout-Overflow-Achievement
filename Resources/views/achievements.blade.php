@@ -4,6 +4,7 @@
 
 @section('content')
 <div class="container oa-page">
+    @include('overflowachievement::partials.workspace_nav')
     <div class="row">
         <div class="col-xs-12">
             <div class="oa-hero">
@@ -21,15 +22,19 @@
             </div>
 
             <div class="oa-filters" role="toolbar" aria-label="{{ __('Filter trophies') }}">
-                <button type="button" class="oa-filter-btn active" data-oa-filter="all">{{ __('All') }}</button>
-                <button type="button" class="oa-filter-btn" data-oa-filter="unlocked">{{ __('Unlocked') }}</button>
-                <button type="button" class="oa-filter-btn" data-oa-filter="locked">{{ __('Locked') }}</button>
+                <button type="button" class="oa-filter-btn active" data-oa-filter="all" aria-pressed="true">{{ __('All') }}</button>
+                <button type="button" class="oa-filter-btn" data-oa-filter="unlocked" aria-pressed="false">{{ __('Unlocked') }}</button>
+                <button type="button" class="oa-filter-btn" data-oa-filter="locked" aria-pressed="false">{{ __('Locked') }}</button>
+                <label class="sr-only" for="oa-trophy-search">{{ __('Search') }}</label>
+                <input class="form-control oa-trophy-search" id="oa-trophy-search" type="search" placeholder="{{ __('Search') }}">
+                <span class="oa-filter-count" id="oa-filter-count" aria-live="polite"></span>
             </div>
 
             @php
                 $rarity_labels = ['common' => __('Common'), 'rare' => __('Rare'), 'epic' => __('Epic'), 'legendary' => __('Legendary')];
             @endphp
 
+            <p id="oa-filter-empty" class="alert alert-info hidden" role="status">{{ __('No results found') }}</p>
             <div class="oa-grid" id="oa-trophy-grid">
                 @foreach ($defs as $def)
                     @php
@@ -53,7 +58,7 @@
                         $resolved_icon_url = \Modules\OverflowAchievement\Entities\Achievement::iconUrl($resolved_icon['value']);
                     @endphp
                     <div class="oa-card {{ $cardClass }} oa-r-{{ $rar }}"
-                        role="button" tabindex="0"
+                        role="button" tabindex="0" aria-haspopup="dialog"
                         data-oa-state="{{ $is_unlocked ? 'unlocked' : 'locked' }}"
                         data-oa-key="{{ $def->key }}"
                         data-oa-title="{{ $def->display_title }}"
@@ -105,6 +110,10 @@
                                 </div>
                             @endif
                         @else
+                            <div class="oa-card-progress">
+                                <span>{{ $current }} / {{ $thr }}</span>
+                                <div class="oa-bar" role="progressbar" aria-label="{{ __('Progress') }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $pct }}"><span style="width: {{ $pct }}%"></span></div>
+                            </div>
                             <div class="oa-card-overlay">
                                 <i class="glyphicon glyphicon-lock"></i>
                             </div>
