@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.19 — 2026-12-13
+
+- Resume each achievement popup at its remaining display time after full page navigation or reload, including browser back/forward cache restoration. Preserve sticky mode and pause during hover, focus, hidden tabs and page loading.
+- Avoid replaying sounds, entrance effects and XP animations on resumed notifications. Retain acknowledgement retry behavior.
+- Use a more visible green-to-blue countdown gradient with FreeScout native accent colors and dark-mode support.
+
 ## 2.0.18 — 2026-12-13
 
 - Remove the redundant Achievement — Settings entry from the Manage dropdown. The existing Manage → Settings → Achievement section and agent navigation remain available.

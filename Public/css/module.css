@@ -1267,8 +1267,16 @@ html[data-fs-mode] .oa-settings .nav-tabs { border-color: var(--fs-border, #d9df
 .oa-toast-dismiss { z-index: 3; border-radius: 7px; width: 28px; height: 28px; }
 .oa-toast-dismiss:focus-visible, .oa-toast-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .oa-toast-level-up { font-size: 12px; font-weight: 700; padding: 7px 9px; margin-bottom: 8px; border-radius: 7px; color: inherit; background: rgba(50,150,105,.13); border: 1px solid rgba(50,150,105,.30); }
-.oa-toast-lifetime { height: 3px; background: rgba(127,127,127,.18); }
-.oa-toast-lifetime span { display: block; height: 100%; background: currentColor; opacity: .45; transform-origin: left center; }
+.oa-toast-lifetime { height: 4px; background: rgba(127,127,127,.18); background: var(--fs-border, rgba(127,127,127,.18)); }
+.oa-toast-lifetime span {
+  display: block; height: 100%; opacity: 1; transform-origin: left center;
+  background: linear-gradient(90deg, #19b77c 0%, #22b6cb 45%, #3478ef 100%);
+  background: linear-gradient(90deg, #19b77c 0%, #22b6cb 40%, var(--fs-accent, #3478ef) 100%);
+}
+.oa-toast.oa-toast-resumed { animation: none; }
+html[data-fs-mode="dark"] .oa-toast-lifetime span {
+  background: linear-gradient(90deg, #34d399 0%, #22d3ee 40%, var(--fs-accent, #60a5fa) 100%);
+}
 .oa-toast-lifetime[hidden], .oa-toast-level-up[hidden] { display: none !important; }
 .oa-toast.oa-r-rare { border-top: 3px solid #5084dc; }
 .oa-toast.oa-r-epic { border-top: 3px solid #a46bdc; }
