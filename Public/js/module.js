@@ -290,7 +290,8 @@ function ensureToastWrap() {
     return item.is_level_up || item.is_batch || item.rarity === 'epic' || item.rarity === 'legendary' || item.id === 'demo';
   }
 
-  function getToastAnchorRect() {
+  function getToastAnchorRect(toast) {
+    if (toast && toast.getBoundingClientRect) return toast.getBoundingClientRect();
     var wrap = document.querySelector('.oa-toast-wrap');
     if (wrap && wrap.firstChild && wrap.firstChild.getBoundingClientRect) {
       return wrap.firstChild.getBoundingClientRect();
@@ -300,7 +301,7 @@ function ensureToastWrap() {
     return { left: vw - 380, top: 16, width: 360, height: 120 };
   }
 
-  function confettiBurst() {
+  function confettiBurst(toast) {
     if (prefersReducedMotion()) return;
     // Tiny, dependency-free confetti (DOM nodes). Anchored near the toast so it's always visible.
     var root = document.createElement('div');
@@ -308,7 +309,7 @@ function ensureToastWrap() {
     document.body.appendChild(root);
 
     var pieces = 12;
-    var r = getToastAnchorRect();
+    var r = getToastAnchorRect(toast);
     // Two-anchor burst: top-left and top-right corners of the toast.
     var anchors = [
       { x: r.left + 22, y: r.top + 18 },
@@ -332,7 +333,7 @@ function ensureToastWrap() {
     }, 1700);
   }
 
-  function fireworksBurst() {
+  function fireworksBurst(toast) {
     if (prefersReducedMotion()) return;
     // "Fireworks"-ish sparkle burst. Lightweight radial particles.
     var root = document.createElement('div');
@@ -340,7 +341,7 @@ function ensureToastWrap() {
     document.body.appendChild(root);
 
     var sparks = 10;
-    var r = getToastAnchorRect();
+    var r = getToastAnchorRect(toast);
     var centers = [
       { x: r.left + 24, y: r.top + 28 },
       { x: r.left + r.width - 24, y: r.top + 28 }
@@ -439,34 +440,6 @@ function ensureToastWrap() {
       var payload = { ts: Date.now(), items: items || [] };
       window.sessionStorage.setItem(OA_STORAGE_KEY, JSON.stringify(payload));
     } catch (e) {}
-  }
-
-  function upsertPending(newItems) {
-    // newItems: [{id, item, stat}] OR legacy [{id, ...itemFields}]
-    if (!newItems || !newItems.length) return;
-    var cur = readPending();
-    var seen = {};
-    cur.forEach(function (it) {
-      if (it && typeof it.id !== 'undefined') seen[String(it.id)] = true;
-    });
-    newItems.forEach(function (it) {
-      if (!it || typeof it.id === 'undefined') return;
-      var k = String(it.id);
-      if (!seen[k]) {
-        cur.push(it);
-        seen[k] = true;
-      } else {
-        // If it already exists, refresh the stored item/stat so details remain accurate.
-        // (e.g. user reloads quickly, we want the latest stat snapshot.)
-        for (var i = 0; i < cur.length; i++) {
-          if (cur[i] && typeof cur[i].id !== 'undefined' && String(cur[i].id) === k) {
-            cur[i] = it;
-            break;
-          }
-        }
-      }
-    });
-    writePending(cur);
   }
 
   function removePendingById(id) {
@@ -688,6 +661,8 @@ function ensureToastWrap() {
       document.removeEventListener('visibilitychange', visibility);
     };
     if (life) life.parentNode.hidden = false;
+    paused.hover = !!(toast.matches && toast.matches(':hover'));
+    paused.focus = !!(document.activeElement && toast.contains(document.activeElement));
     sync();
   }
 
@@ -1059,8 +1034,8 @@ function updateToastContent(toast, item, stat, prevStat) {
 
     // Celebration (big moments only)
     if (shouldCelebrate(safeItem) || (leveledUp && !prefersReducedMotion() && !document.hidden && window.OVERFLOWACHIEVEMENT_EFFECT && window.OVERFLOWACHIEVEMENT_EFFECT !== 'off')) {
-      if (window.OVERFLOWACHIEVEMENT_EFFECT === 'fireworks') fireworksBurst();
-      else confettiBurst();
+      if (window.OVERFLOWACHIEVEMENT_EFFECT === 'fireworks') fireworksBurst(toast);
+      else confettiBurst(toast);
     }
   } catch (e) {
     // Never let a rendering bug produce an empty toast.
@@ -1075,7 +1050,7 @@ function currentDurationMs() {
   if (window.OVERFLOWACHIEVEMENT_TOAST_STICKY === true) return 0;
   if (typeof window.OVERFLOWACHIEVEMENT_TOAST_DURATION !== 'undefined') {
     var d = parseInt(window.OVERFLOWACHIEVEMENT_TOAST_DURATION, 10);
-    if (!isNaN(d) && d > 0) duration = d;
+    if (!isNaN(d) && d > 0) duration = Math.max(1000, Math.min(120000, d));
   }
   return duration;
 }
@@ -1270,7 +1245,9 @@ function addToBatch(items, stat, prevStat) {
         oaPollActive();
         var bid = 'batch_' + String(resp.ids.join('_'));
         var batchStat = resp.item.stat || (resp.item.batch_items && resp.item.batch_items.length ? resp.item.batch_items[resp.item.batch_items.length - 1].stat : null) || stat;
-        upsertPending([{ id: bid, item: resp.item, stat: batchStat, ids: resp.ids, prevStat: prevFromServer || _oaLastKnownStat }]);
+        // The server is authoritative for unseen rows once current delivery has drained.
+        // Replace stale/overlapping cached batches (for example after a failed acknowledgement).
+        writePending([{ id: bid, item: resp.item, stat: batchStat, ids: resp.ids, prevStat: prevFromServer || _oaLastKnownStat }]);
         enqueueFromPending(batchStat, prevFromServer || _oaLastKnownStat);
         if (stat) { _oaLastKnownStat = stat; writeLastStatCache(stat); }
         return;
@@ -1295,7 +1272,7 @@ function addToBatch(items, stat, prevStat) {
         var st = item.stat ? item.stat : stat;
         packed.push({ id: item.id, item: item, stat: st });
       }
-      upsertPending(packed);
+      writePending(packed);
       enqueueFromPending(stat, prevStatSnapshot);
 
       // Update last-known snapshot after enqueuing, so the "before" state is preserved.
