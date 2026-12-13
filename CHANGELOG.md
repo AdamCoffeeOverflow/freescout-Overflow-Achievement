@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.18 — 2026-12-13
+
+- Remove the redundant Achievement — Settings entry from the Manage dropdown. The existing Manage → Settings → Achievement section and agent navigation remain available.
+
 ## 2.0.17 — 2026-12-13
 
 - Restore access via the Account menu and add a direct admin settings entry alongside the existing navigation.
