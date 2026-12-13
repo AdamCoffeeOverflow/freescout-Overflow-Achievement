@@ -1,6 +1,6 @@
 <li class="dropdown {{ \App\Misc\Helper::menuSelectedHtml('overflowachievement') }}">
     <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-expanded="false" aria-haspopup="true" v-pre>
-        {{ __('Achievement') }} <span class="caret"></span>
+        <i class="glyphicon glyphicon-certificate" aria-hidden="true"></i> {{ __('Achievement') }} <span class="caret"></span>
     </a>
     <ul class="dropdown-menu">
         <li class="{{ \App\Misc\Helper::menuSelectedHtml('overflowachievement.my') }}">
