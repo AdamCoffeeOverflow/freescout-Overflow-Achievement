@@ -29,14 +29,6 @@ trait RegistersOverflowAchievementMenu
             echo view('overflowachievement::partials.account_menu')->render();
         });
 
-        // Keep administration reachable even if the agent-facing module is disabled.
-        \Eventy::addAction('menu.manage.append', function () {
-            if (\Auth::check() && \Auth::user()->isAdmin()) {
-                echo '<li><a href="'.e(route('settings', ['section' => 'achievement'])).'">'
-                    .e(__('Achievement')).' — '.e(__('Settings')).'</a></li>';
-            }
-        });
-
         \Eventy::addAction('menu.user.name_append', function ($user) {
             try {
                 if (!$this->moduleEnabled() || !\Option::get('overflowachievement.ui.show_user_meta', 1)) {
