@@ -27,7 +27,7 @@ function storage() {
   return {getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)};
 }
 const document = Object.assign(emitter(), {readyState:'loading', hidden:false, body:{getAttribute:()=> '1'}});
-const window = {innerWidth:1200,innerHeight:900,sessionStorage:storage(),matchMedia:()=>({matches:false})};
+const window = Object.assign(emitter(), {innerWidth:1200,innerHeight:900,sessionStorage:storage(),matchMedia:()=>({matches:false})});
 const context = {window,document,localStorage:storage(),Date:{now:()=>now},
   setTimeout(fn,ms){const id=nextTimer++; timers.set(id,{fn,at:now+ms}); return id;},
   clearTimeout:id=>timers.delete(id),console};
@@ -37,7 +37,7 @@ const tail = file.lastIndexOf('})();');
 assert.ok(tail > 0);
 vm.runInContext(file.slice(0,tail)+[
   'window.testApi = {armToastTimer, closeToast, enqueueToast, markSeenIds, currentDurationMs, maxVisibleToasts,',
-  'shouldCelebrate, readPending, writePending, getQueue:()=>_oaToastQueue,',
+  'shouldCelebrate, readPending, writePending, toastTimerKey, restoreToastTimer, saveToastTimer, getQueue:()=>_oaToastQueue,',
   'setActive:n=>{_oaActiveToasts=n;}, resetQueue:()=>{_oaToastQueue=[];_oaQueuedIds=Object.create(null);}};',
   '})();'
 ].join('\n'), context);
@@ -89,6 +89,51 @@ api.markSeenIds([42,'demo'],ok=>{result=ok;}); assert.equal(result,true);
 context.fsAjax=(body,url,success,silent,failure)=>failure();
 api.markSeenIds([42],ok=>{result=ok;}); assert.equal(result,false);
 api.writePending([{id:42}]); assert.equal(api.readPending()[0].id,42);
+// A full page change preserves the exact remaining display duration and bar scale.
+const key = api.toastTimerKey([52,51]);
+assert.equal(key,api.toastTimerKey([51,52]));
+assert.equal(api.toastTimerKey(['demo']),null);
+let resumedFired=0;
+const departing=fakeToast();
+api.armToastTimer(departing,10000,()=>resumedFired++,key,null);
+tick(6000);
+window.emit('pagehide');
+assert.equal(api.restoreToastTimer(key).remaining,4000);
+tick(2000); // Time spent loading another page is not display time.
+assert.equal(api.restoreToastTimer(key).remaining,4000);
+departing._oaStopTimer();
+const arriving=fakeToast();
+arriving.matches=()=>true;
+const restored=api.restoreToastTimer(key);
+api.armToastTimer(arriving,10000,()=>resumedFired++,key,restored);
+assert.equal(arriving.querySelector().style.transform,'scaleX(0.4)');
+tick(3000); assert.equal(resumedFired,0);
+arriving.emit('mouseleave'); tick(3999); assert.equal(resumedFired,0);
+tick(1); assert.equal(resumedFired,1);
+arriving._oaStopTimer();
+assert.equal(api.restoreToastTimer(key).remaining,0);
+let expired=0;
+api.armToastTimer(fakeToast(),10000,()=>expired++,key,api.restoreToastTimer(key));
+assert.equal(expired,1);
+api.saveToastTimer(key,null); assert.equal(api.restoreToastTimer(key),null);
+
+// A page restored from the browser back/forward cache resumes its own timer.
+const cached=fakeToast(), cachedKey=api.toastTimerKey([61]);
+api.armToastTimer(cached,1000,()=>resumedFired++,cachedKey,null);
+tick(250); window.emit('pagehide'); tick(4000);
+assert.equal(api.restoreToastTimer(cachedKey).remaining,750);
+window.emit('pageshow'); tick(749); assert.equal(resumedFired,1);
+tick(1); assert.equal(resumedFired,2); cached._oaStopTimer();
+
+// Sticky notifications and concurrent stacked notifications retain separate states.
+const stickyKey=api.toastTimerKey([71]), stackedKey=api.toastTimerKey([72]);
+api.armToastTimer(fakeToast(),0,()=>resumedFired++,stickyKey,null);
+api.saveToastTimer(stackedKey,{duration:5000,remaining:2500,deadline:null});
+tick(5000);
+assert.equal(api.restoreToastTimer(stickyKey).duration,0);
+assert.equal(api.restoreToastTimer(stackedKey).remaining,2500);
+assert.equal(resumedFired,2);
+
 window.sessionStorage={setItem(){throw Error('blocked');}};
 api.writePending([{id:43}]); assert.equal(api.readPending()[0].id,43);
-console.log('Toast regression tests passed: timing, sticky, duplicate IDs, responsive stacking, effects, acknowledgement and storage fallback.');
+console.log('Toast regression tests passed: timing, sticky, duplicate IDs, responsive stacking, effects, acknowledgement, navigation continuity, restored countdown scale and storage fallback.');
