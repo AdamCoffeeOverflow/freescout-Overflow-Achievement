@@ -15,6 +15,13 @@ Over 100+ Icon packs for hundreds of trophies
 Over 100+ motivation quotes for each trophies.
 Over 100+ triggers to motivate users to unlock these trophies and compete internally for collecting them!
 
+## 2.0.17 (proposed)
+
+- Open My Progress, Trophies and Leaderboard from the Achievement menu or your Account menu.
+- Administrators can open Achievement settings directly under Manage.
+- Responsive native-theme workspace, trophy search and keyboard-accessible details.
+- FreeScout 1.8.255 live validation remains required.
+
 ## 2.0.15
 
 - Fixes the PHP 8 `method_exists(null, ...)` fatal that could occur while FreeScout validates an empty mailbox quote-rules setting through Laravel 5.5's legacy `json` rule.
