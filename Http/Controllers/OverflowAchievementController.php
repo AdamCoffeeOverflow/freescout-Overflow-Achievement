@@ -16,6 +16,24 @@ use Modules\OverflowAchievement\Support\TriggerCatalog;
 
 class OverflowAchievementController extends Controller
 {
+    // Keep partially migrated installations recoverable instead of throwing SQL errors.
+    protected function hasWorkspaceTables(): bool
+    {
+        foreach (['overflowachievement_user_stats', 'overflowachievement_achievements', 'overflowachievement_unlocked'] as $table) {
+            if (!Schema::hasTable($table)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    protected function ensureWorkspaceEnabled(): void
+    {
+        if (!\Option::get('overflowachievement.enabled', config('overflowachievement.enabled') ? 1 : 0)) {
+            abort(404);
+        }
+    }
+
     public function bootstrap(Request $request)
     {
         return response()->json(array_merge(['ok' => true], app(RuntimeBootstrapService::class)->payload()));
@@ -23,7 +41,8 @@ class OverflowAchievementController extends Controller
 
     public function my(Request $request)
     {
-        if (!Schema::hasTable('overflowachievement_user_stats')) {
+        $this->ensureWorkspaceEnabled();
+        if (!$this->hasWorkspaceTables()) {
             return view('overflowachievement::install_needed');
         }
 
@@ -41,6 +60,7 @@ class OverflowAchievementController extends Controller
         $recent = UnlockedAchievement::query()
             ->where('user_id', $user->id)
             ->orderByDesc('unlocked_at')
+            ->orderByDesc('id')
             ->limit(12)
             ->get();
 
@@ -73,7 +93,8 @@ class OverflowAchievementController extends Controller
      */
     public function achievements(Request $request)
     {
-        if (!Schema::hasTable('overflowachievement_achievements')) {
+        $this->ensureWorkspaceEnabled();
+        if (!$this->hasWorkspaceTables()) {
             return view('overflowachievement::install_needed');
         }
 
@@ -82,12 +103,8 @@ class OverflowAchievementController extends Controller
         /** @var UserProgressService $progress */
         $progress = app(UserProgressService::class);
 
-        $stat = null;
-        $counts = [];
-        if (Schema::hasTable('overflowachievement_user_stats')) {
-            $stat = $progress->statForUser((int) $user->id, false);
-            $counts = $progress->countsFromStat($stat);
-        }
+        $stat = $progress->statForUser((int) $user->id, false);
+        $counts = $progress->countsFromStat($stat);
 
         $defs = Achievement::query()
             ->where('is_active', true)
@@ -113,7 +130,18 @@ class OverflowAchievementController extends Controller
                 if (!isset($unlocked_keys[$def->key])) {
                     continue;
                 }
-                $quotes_by_key[$def->key] = QuoteCatalog::localizeQuote($qs->forAchievement($def));
+                $row = $unlocked[$def->key];
+                // Keep the quote awarded at unlock time, even if the definition is edited.
+                // Older rows without any recorded quote still use the definition fallback.
+                if (!empty($row->quote_id) || !empty($row->quote_text)) {
+                    $quotes_by_key[$def->key] = QuoteCatalog::localizeQuote([
+                        'id' => $row->quote_id,
+                        'text' => $row->quote_text,
+                        'author' => $row->quote_author,
+                    ]);
+                } else {
+                    $quotes_by_key[$def->key] = QuoteCatalog::localizeQuote($qs->forAchievement($def));
+                }
             }
         } catch (\Throwable $e) {
             $quotes_by_key = [];
@@ -131,11 +159,12 @@ class OverflowAchievementController extends Controller
 
     public function leaderboard(Request $request)
     {
+        $this->ensureWorkspaceEnabled();
         if (!\Option::get('overflowachievement.show_leaderboard', 1)) {
             abort(404);
         }
 
-        if (!Schema::hasTable('overflowachievement_user_stats') || !Schema::hasTable('overflowachievement_achievements')) {
+        if (!$this->hasWorkspaceTables()) {
             return view('overflowachievement::install_needed');
         }
 
@@ -145,7 +174,7 @@ class OverflowAchievementController extends Controller
         $top = UserStat::query()
             ->whereIn('user_id', $visibleUserIds)
             ->orderByDesc('xp_total')
-            ->orderByDesc('level')
+            ->orderBy('user_id')
             ->limit(50)
             ->get();
 
@@ -298,6 +327,7 @@ class OverflowAchievementController extends Controller
                 ->whereNull('overflowachievement_unlocked.seen_at')
                 ->where('overflowachievement_unlocked.achievement_key', 'not like', 'level_up_%')
                 ->orderBy('overflowachievement_unlocked.unlocked_at')
+                ->orderBy('overflowachievement_unlocked.id')
                 ->limit(10)
                 ->get([
                     'overflowachievement_unlocked.*',
@@ -317,6 +347,7 @@ class OverflowAchievementController extends Controller
                 // but we still exclude them here so legacy data doesn't pollute the queue.
                 ->where('achievement_key', 'not like', 'level_up_%')
                 ->orderBy('unlocked_at')
+                ->orderBy('id')
                 ->limit(10)
                 ->get();
         }
@@ -516,7 +547,7 @@ class OverflowAchievementController extends Controller
             return response()->json(['ok' => false, 'reason' => 'disabled']);
         }
         // Used by Settings diagnostic. Keep it lightweight and JSON-only.
-        if (!Schema::hasTable('overflowachievement_unlocked') || !Schema::hasTable('overflowachievement_user_stats')) {
+        if (!$this->hasWorkspaceTables() || !Schema::hasTable('overflowachievement_events')) {
             return response()->json(['ok' => false, 'reason' => 'missing_tables']);
         }
 
