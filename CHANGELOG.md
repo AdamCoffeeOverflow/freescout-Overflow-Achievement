@@ -1,14 +1,19 @@
 # Changelog
 
-## 2.0.17 — UNRELEASED
+## 2.0.17 — 2026-12-13
 
 - Restore access via the Account menu and add a direct admin settings entry alongside the existing navigation.
 - Load versioned frontend assets without relying on cached Minify bundles, including when Achievement is disabled in settings.
 - Refresh the progress, trophies and leaderboard workspaces using shared navigation and native theme colors.
 - Add searchable trophy filtering, visible locked-trophy progress and keyboard-accessible details.
-- Preserve reward logic, existing settings and database schema. Live FreeScout 1.8.255 validation remains pending.
+- Recover gracefully from missing migration tables and respect the global enable switch on direct workspace URLs.
+- Preserve the quote recorded when a trophy was unlocked; stabilize ordering of equal-XP agents and queued unlocks.
+- Optimize high-XP level calculations while retaining shipped thresholds; normalize sparse or descending custom curves.
+- Respect reduced-motion preferences and prevent duplicate frontend initialization.
+- Add executable regression coverage, PHP/JS/JSON validation, and automated ZIP plus SHA-256 publishing.
+- No new database migrations or reset of existing rewards/settings. Live FreeScout 1.8.255 verification remains required.
 
-## 2.0.16 — UNRELEASED
+## 2.0.16
 
 ### Fixed
 
