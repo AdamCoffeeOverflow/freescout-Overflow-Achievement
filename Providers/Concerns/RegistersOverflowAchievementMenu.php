@@ -23,6 +23,22 @@ trait RegistersOverflowAchievementMenu
             echo view('overflowachievement::partials.menu')->render();
         });
 
+        // The account menu remains usable in the redesigned compact navbar.
+        \Eventy::addAction('menu_right.user.after_profile', function () {
+            if (!$this->moduleEnabled() || !\Auth::check()) {
+                return;
+            }
+            echo view('overflowachievement::partials.account_menu')->render();
+        });
+
+        // Keep administration reachable even if the agent-facing module is disabled.
+        \Eventy::addAction('menu.manage.append', function () {
+            if (\Auth::check() && \Auth::user()->isAdmin()) {
+                echo '<li><a href="'.e(route('settings', ['section' => 'achievement'])).'">'
+                    .e(__('Achievement')).' — '.e(__('Settings')).'</a></li>';
+            }
+        });
+
         \Eventy::addAction('menu.user.name_append', function ($user) use ($enabled) {
             try {
                 if (!$enabled || !\Option::get('overflowachievement.ui.show_user_meta', 1)) {
