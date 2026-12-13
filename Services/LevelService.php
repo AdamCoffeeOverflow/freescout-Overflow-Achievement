@@ -73,7 +73,7 @@ class LevelService
         $norm = [];
         foreach ($curve as $k => $v) {
             $lk = (int)$k;
-            if ($lk < 1) {
+            if ($lk < 1 || $lk > 10001) {
                 continue;
             }
             $norm[$lk] = max(0, (int)$v);
@@ -84,11 +84,29 @@ class LevelService
             $norm = [1 => 0, 2 => 100, 3 => 250, 4 => 450, 5 => 700, 6 => 1000, 7 => 1350, 8 => 1750, 9 => 2200, 10 => 2700];
         }
 
-        if (!isset($norm[1])) {
-            $norm[1] = 0;
-        }
-
+        $norm[1] = 0;
         ksort($norm);
+
+        // Repair gaps in custom curves without altering valid configured thresholds.
+        // Interpolate missing levels and prevent thresholds from going backwards.
+        $complete = [1 => 0];
+        $previousLevel = 1;
+        $previousXp = 0;
+        foreach ($norm as $level => $xp) {
+            if ($level === 1) {
+                continue;
+            }
+            $xp = max($previousXp, $xp);
+            $distance = $level - $previousLevel;
+            for ($offset = 1; $offset < $distance; $offset++) {
+                $complete[$previousLevel + $offset] = $previousXp
+                    + (int)floor(($xp - $previousXp) * ($offset / $distance));
+            }
+            $complete[$level] = $xp;
+            $previousLevel = $level;
+            $previousXp = $xp;
+        }
+        $norm = $complete;
 
         if (abs($factor - 1.0) < 0.0001) {
             return $cache[$cacheKey] = $norm;
@@ -123,15 +141,11 @@ class LevelService
         $gap_before_last = max(100, $prev_min - (int)($curve[$max_level - 2] ?? 0));
         $gap_growth = max(100, $last_gap - $gap_before_last);
 
-        $current_min = $last_min;
-        $current_gap = $last_gap;
-
-        for ($cursor = $max_level + 1; $cursor <= $level; $cursor++) {
-            $current_gap += $gap_growth;
-            $current_min += $current_gap;
-        }
-
-        return (int)$current_min;
+        // Arithmetic-series sum of the old incremental gaps (same curve).
+        // Use float arithmetic only to avoid integer overflow for extreme inputs.
+        $steps = (float)($level - $max_level);
+        $minimum = $last_min + $steps * $last_gap + $gap_growth * $steps * ($steps + 1) / 2;
+        return $minimum >= PHP_INT_MAX ? PHP_INT_MAX : (int)$minimum;
     }
 
     public function levelMinXp(int $level): int
@@ -187,16 +201,19 @@ class LevelService
         $levels = array_keys($curve);
         $maxConfigured = (int)end($levels);
         if ($level === $maxConfigured) {
-            while (true) {
-                $nextMin = $this->levelMinXp($level + 1);
-                if ($xp_total < $nextMin) {
-                    break;
-                }
-                $level++;
-                if ($level > 10000) {
-                    break;
+            // The extrapolated curve is monotonic. Binary search avoids repeatedly
+            // walking thousands of levels for high-XP users and repair jobs.
+            $low = $maxConfigured;
+            $high = max($maxConfigured, 10001);
+            while ($low < $high) {
+                $mid = $low + intdiv($high - $low + 1, 2);
+                if ($xp_total >= $this->extrapolatedLevelMinXp($mid, $curve)) {
+                    $low = $mid;
+                } else {
+                    $high = $mid - 1;
                 }
             }
+            $level = $low;
         }
 
         return max(1, (int)$level);
