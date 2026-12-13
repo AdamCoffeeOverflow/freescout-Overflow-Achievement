@@ -279,8 +279,12 @@ function ensureToastWrap() {
   }
 
 
+  function prefersReducedMotion() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
   function shouldCelebrate(item) {
-    if (!item) return false;
+    if (!item || prefersReducedMotion()) return false;
     if (!window.OVERFLOWACHIEVEMENT_EFFECT || window.OVERFLOWACHIEVEMENT_EFFECT === 'off') return false;
     return true;
   }
@@ -296,6 +300,7 @@ function ensureToastWrap() {
   }
 
   function confettiBurst() {
+    if (prefersReducedMotion()) return;
     // Tiny, dependency-free confetti (DOM nodes). Anchored near the toast so it's always visible.
     var root = document.createElement('div');
     root.className = 'oa-confetti';
@@ -327,6 +332,7 @@ function ensureToastWrap() {
   }
 
   function fireworksBurst() {
+    if (prefersReducedMotion()) return;
     // "Fireworks"-ish sparkle burst. Lightweight radial particles.
     var root = document.createElement('div');
     root.className = 'oa-fireworks';
@@ -1989,6 +1995,8 @@ function addToBatch(items, stat, prevStat) {
   }
 
   function init() {
+    if (window.__oa_initialized) return;
+    window.__oa_initialized = true;
     initUserInteractionFlag();
 
     // Guest/login pages must never call authenticated module endpoints.
@@ -2204,5 +2212,9 @@ function addToBatch(items, stat, prevStat) {
       }
     });
   }
-  document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 })();
