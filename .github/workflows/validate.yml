@@ -17,6 +17,8 @@ jobs:
         run: php tests/regression.php
       - name: JavaScript syntax
         run: node --check Public/js/module.js
+      - name: Toast regression tests
+        run: node tests/toast-regression.js
       - name: Validate locale JSON and version
         run: |
           set -euo pipefail

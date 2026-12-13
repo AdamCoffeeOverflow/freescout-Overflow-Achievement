@@ -21,7 +21,7 @@ trait RegistersOverflowAchievementAssets
 
     protected function frontendAssetUrl(string $path): string
     {
-        return asset(rtrim(\Module::getPublicPath(OVERFLOWACHIEVEMENT_MODULE), '/').'/'.$path).'?v=2.0.17';
+        return asset(rtrim(\Module::getPublicPath(OVERFLOWACHIEVEMENT_MODULE), '/').'/'.$path).'?v=2.0.18';
     }
 
     protected function shouldLoadFrontendAssets(): bool

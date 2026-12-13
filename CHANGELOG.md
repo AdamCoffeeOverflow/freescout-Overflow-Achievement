@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.18 — 2026-12-13
+
+- Remove the redundant Achievement — Settings entry from the Manage dropdown. The existing Manage → Settings → Achievement section and agent navigation remain available.
+- Unify sequential and stacked toast delivery; dismiss only the visible notification, keep sticky notifications until dismissed, and deduplicate pending unlocks.
+- Pause auto-dismiss on hover, keyboard focus and hidden tabs, with a separate countdown indicator; retain unacknowledged notifications for retry.
+- Use a compact rarity-accented popup with inline level-up, reduced-motion support, and restrained confetti/fireworks for milestone unlocks.
+- Preserve preview isolation, existing themes, sound settings and reward data.
+
 ## 2.0.17 — 2026-12-13
 
 - Restore access via the Account menu and add a direct admin settings entry alongside the existing navigation.

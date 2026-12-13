@@ -15,10 +15,16 @@ Over 100+ Icon packs for hundreds of trophies
 Over 100+ motivation quotes for each trophies.
 Over 100+ triggers to motivate users to unlock these trophies and compete internally for collecting them!
 
+## 2.0.18
+
+- Simplified Manage navigation; settings remain in Manage → Settings → Achievement.
+- Compact achievement notifications with inline level-up, hover/focus pause, a visible countdown, reliable sticky mode and less intrusive celebrations. Dismissing a notification no longer dismisses other queued unlocks.
+- Existing toast themes and sound options remain available; Classic follows FreeScout's native appearance.
+
 ## 2.0.17
 
 - Open My Progress, Trophies and Leaderboard from the Achievement menu or your Account menu.
-- Administrators can open Achievement settings directly under Manage.
+- Administrators can configure Achievement under **Manage → Settings → Achievement**.
 - Responsive native-theme workspace, trophy search and keyboard-accessible details.
 - Missing-table recovery, preserved historical quotes, reduced-motion support and faster high-XP level calculations.
 - No new database migration. Live FreeScout 1.8.255 verification remains required.
