@@ -399,6 +399,7 @@ function ensureToastWrap() {
   }
 
   var OA_STORAGE_KEY = scopedStorageKey('overflowachievement_pending_v2');
+  var OA_TIMER_KEY = scopedStorageKey('overflowachievement_toast_timers_v1');
   // Persist UI config too (duration/sticky/theme/effect) so the first toast after reload uses
   // the user's settings instead of falling back to defaults.
   var OA_UI_KEY = scopedStorageKey('overflowachievement_ui_v1');
@@ -449,6 +450,45 @@ function ensureToastWrap() {
       return !it || typeof it.id === 'undefined' ? true : (String(it.id) !== sid);
     });
     writePending(cur);
+  }
+
+  // Only real unlocks have a resumable timer; preview cards never persist.
+  function toastTimerKey(ids) {
+    var keys = (ids || []).map(String).filter(function (id) { return /^\d+$/.test(id) && Number(id) > 0; });
+    return keys.length ? keys.sort().join('_') : null;
+  }
+
+  function readToastTimers() {
+    try {
+      var parsed = JSON.parse(window.sessionStorage.getItem(OA_TIMER_KEY) || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      Object.keys(parsed).forEach(function (key) {
+        if (!parsed[key] || Date.now() - parsed[key].savedAt > OA_STORAGE_TTL_MS) delete parsed[key];
+      });
+      return parsed;
+    } catch (e) { return {}; }
+  }
+
+  function saveToastTimer(key, state) {
+    if (!key) return;
+    try {
+      var timers = readToastTimers();
+      if (state) {
+        timers[key] = { duration: state.duration, remaining: state.remaining, deadline: state.deadline, savedAt: Date.now() };
+      } else {
+        delete timers[key];
+      }
+      window.sessionStorage.setItem(OA_TIMER_KEY, JSON.stringify(timers));
+    } catch (e) {}
+  }
+
+  function restoreToastTimer(key) {
+    if (!key) return null;
+    var state = readToastTimers()[key];
+    if (!state || typeof state.duration !== 'number' || !isFinite(state.duration) || state.duration < 0 || state.duration > 120000 ||
+        typeof state.remaining !== 'number' || !isFinite(state.remaining)) return null;
+    var remaining = state.deadline ? Math.min(state.remaining, state.deadline - Date.now()) : state.remaining;
+    return { duration: state.duration, remaining: Math.max(0, Math.min(state.duration, remaining)) };
   }
 
   function readUiCache() {
@@ -609,11 +649,15 @@ function ensureToastWrap() {
   }
 
   // A card owns a single timer, with independent hover, focus and visibility pauses.
-  function armToastTimer(toast, duration, onElapsed) {
-    if (!duration) return; // Sticky means the user explicitly dismisses this card.
-    var remaining = duration, started = 0;
+  function armToastTimer(toast, duration, onElapsed, key, restored) {
+    if (restored) duration = restored.duration;
+    if (!duration) {
+      saveToastTimer(key, { duration: 0, remaining: 0, deadline: null });
+      return; // Sticky means the user explicitly dismisses this card.
+    }
+    var remaining = restored ? restored.remaining : duration, started = 0;
     var running = false;
-    var paused = { hover: false, focus: false, hidden: !!document.hidden };
+    var paused = { hover: false, focus: false, hidden: !!document.hidden, navigation: false };
     var life = toast.querySelector('.oa-toast-lifetime span');
     function paint(active) {
       if (!life) return;
@@ -631,19 +675,22 @@ function ensureToastWrap() {
       toast._oaTimer = null;
       remaining = Math.max(0, remaining - (Date.now() - started));
       running = false;
+      saveToastTimer(key, { duration: duration, remaining: remaining, deadline: null });
       paint(false);
     }
     function sync() {
-      if (toast._oaClosed || paused.hover || paused.focus || paused.hidden) { stop(); return; }
+      if (toast._oaClosed || paused.hover || paused.focus || paused.hidden || paused.navigation) { stop(); return; }
       if (running) return;
       if (remaining <= 0) { onElapsed(); return; }
       started = Date.now();
       running = true;
+      saveToastTimer(key, { duration: duration, remaining: remaining, deadline: started + remaining });
       paint(true);
       toast._oaTimer = setTimeout(function () {
         running = false;
         toast._oaTimer = null;
         remaining = 0;
+        saveToastTimer(key, { duration: duration, remaining: 0, deadline: null });
         onElapsed();
       }, remaining);
     }
@@ -655,14 +702,31 @@ function ensureToastWrap() {
       if (e.relatedTarget && toast.contains(e.relatedTarget)) return;
       paused.focus = false; sync();
     });
+    function pagehide() {
+      paused.navigation = true;
+      stop();
+    }
+    function pageshow() {
+      paused.navigation = false;
+      paused.hidden = !!document.hidden;
+      paused.hover = !!(toast.matches && toast.matches(':hover'));
+      paused.focus = !!(document.activeElement && toast.contains(document.activeElement));
+      sync();
+    }
     document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', pagehide);
+    window.addEventListener('pageshow', pageshow);
     toast._oaStopTimer = function () {
       stop();
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', pagehide);
+      window.removeEventListener('pageshow', pageshow);
     };
     if (life) life.parentNode.hidden = false;
     paused.hover = !!(toast.matches && toast.matches(':hover'));
     paused.focus = !!(document.activeElement && toast.contains(document.activeElement));
+    saveToastTimer(key, { duration: duration, remaining: remaining, deadline: null });
+    paint(false);
     sync();
   }
 
@@ -806,7 +870,7 @@ function setToastThemeClass(toast, item) {
   toast.className += ' ' + rarity;
 }
 
-function updateToastContent(toast, item, stat, prevStat) {
+function updateToastContent(toast, item, stat, prevStat, resumed) {
   // Slots
   var $icon = toast.querySelector('[data-oa-slot="icon"]');
   var $headline = toast.querySelector('[data-oa-slot="headline"]');
@@ -898,15 +962,15 @@ function updateToastContent(toast, item, stat, prevStat) {
       var xpEl = $pills.querySelector('[data-oa-num="xp"]');
       var prevLv = prevStat && typeof prevStat.level !== 'undefined' ? prevStat.level : level;
       var prevXp = prevStat && typeof prevStat.xp_total !== 'undefined' ? prevStat.xp_total : xpTotal;
-      animateNumber(lvEl, prevLv, level, 650);
-      animateNumber(xpEl, prevXp, xpTotal, 650);
+      animateNumber(lvEl, prevLv, level, resumed ? 0 : 650);
+      animateNumber(xpEl, prevXp, xpTotal, resumed ? 0 : 650);
 
       // Pulse the level pill if we leveled up.
       try {
         var fromLv2 = fmtInt(prevLv);
         var toLv2 = fmtInt(level);
         var lvPill = $pills.querySelector('.oa-pill-lv');
-        if (!prefersReducedMotion() && lvPill && fromLv2 !== null && toLv2 !== null && toLv2 > fromLv2) {
+        if (!resumed && !prefersReducedMotion() && lvPill && fromLv2 !== null && toLv2 !== null && toLv2 > fromLv2) {
           lvPill.classList.remove('oa-pill-pulse');
           try { lvPill.offsetWidth; } catch (e) {}
           lvPill.classList.add('oa-pill-pulse');
@@ -984,7 +1048,7 @@ function updateToastContent(toast, item, stat, prevStat) {
         }
       } catch (e) {}
 
-      if (prefersReducedMotion()) {
+      if (resumed || prefersReducedMotion()) {
         $bar.style.transform = 'scaleX(' + toScale + ')';
       } else if (toVal < fromVal) {
         // Rollover case (leveled up): fill to 100%, reset, then animate to new progress.
@@ -1033,7 +1097,7 @@ function updateToastContent(toast, item, stat, prevStat) {
     setToastThemeClass(toast, safeItem);
 
     // Celebration (big moments only)
-    if (shouldCelebrate(safeItem) || (leveledUp && !prefersReducedMotion() && !document.hidden && window.OVERFLOWACHIEVEMENT_EFFECT && window.OVERFLOWACHIEVEMENT_EFFECT !== 'off')) {
+    if (!resumed && (shouldCelebrate(safeItem) || (leveledUp && !prefersReducedMotion() && !document.hidden && window.OVERFLOWACHIEVEMENT_EFFECT && window.OVERFLOWACHIEVEMENT_EFFECT !== 'off'))) {
       if (window.OVERFLOWACHIEVEMENT_EFFECT === 'fireworks') fireworksBurst(toast);
       else confettiBurst(toast);
     }
@@ -1075,9 +1139,12 @@ function showNextToast() {
   var next = _oaToastQueue.shift();
   if (!next) return;
   _oaActiveToasts++;
+  var timerKey = toastTimerKey(next.ids);
+  var restored = restoreToastTimer(timerKey);
   var toast = createToastNode();
-  updateToastContent(toast, next.item, next.stat, next.prevStat || next.stat);
-  try { if (!document.hidden) playUnlockSound(next.item); } catch (e) {}
+  if (restored) toast.classList.add('oa-toast-resumed');
+  updateToastContent(toast, next.item, next.stat, next.prevStat || next.stat, !!restored);
+  try { if (!restored && !document.hidden) playUnlockSound(next.item); } catch (e) {}
   var count = toast.querySelector('[data-oa-slot="count"]');
   if (count) count.textContent = toastCountText(next.item, _oaToastQueue.length);
 
@@ -1088,8 +1155,11 @@ function showNextToast() {
       _oaActiveToasts = Math.max(0, _oaActiveToasts - 1);
       processToastQueue();
     });
+    // A navigation during acknowledgement must not restart an already dismissed card.
+    saveToastTimer(timerKey, { duration: (restored && restored.duration) || currentDurationMs() || 1, remaining: 0, deadline: null });
     markSeenIds(next.ids, function (ok) {
       if (ok) {
+        saveToastTimer(timerKey, null);
         next.ids.forEach(removePendingById);
         if (next.item && typeof next.item.id !== 'undefined') removePendingById(next.item.id);
       }
@@ -1100,7 +1170,7 @@ function showNextToast() {
 
   toast.querySelector('.oa-toast-dismiss').addEventListener('click', dismiss);
   toast.querySelector('[data-oa-slot="btn"]').addEventListener('click', dismiss);
-  armToastTimer(toast, next.item.id === 'demo' ? 8000 : currentDurationMs(), dismiss);
+  armToastTimer(toast, next.item.id === 'demo' ? 8000 : currentDurationMs(), dismiss, timerKey, restored);
 }
 
 function processToastQueue() {
