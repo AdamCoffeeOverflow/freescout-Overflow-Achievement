@@ -152,6 +152,7 @@ function ensureToastWrap() {
     if (wrap) return wrap;
     wrap = document.createElement('div');
     wrap.className = 'oa-toast-wrap';
+    wrap.setAttribute('aria-label', t('achievement', 'Achievement'));
     document.body.appendChild(wrap);
     return wrap;
   }
@@ -284,9 +285,9 @@ function ensureToastWrap() {
   }
 
   function shouldCelebrate(item) {
-    if (!item || prefersReducedMotion()) return false;
+    if (!item || prefersReducedMotion() || document.hidden) return false;
     if (!window.OVERFLOWACHIEVEMENT_EFFECT || window.OVERFLOWACHIEVEMENT_EFFECT === 'off') return false;
-    return true;
+    return item.is_level_up || item.is_batch || item.rarity === 'epic' || item.rarity === 'legendary' || item.id === 'demo';
   }
 
   function getToastAnchorRect() {
@@ -306,7 +307,7 @@ function ensureToastWrap() {
     root.className = 'oa-confetti';
     document.body.appendChild(root);
 
-    var pieces = 28;
+    var pieces = 12;
     var r = getToastAnchorRect();
     // Two-anchor burst: top-left and top-right corners of the toast.
     var anchors = [
@@ -338,7 +339,7 @@ function ensureToastWrap() {
     root.className = 'oa-fireworks';
     document.body.appendChild(root);
 
-    var sparks = 18;
+    var sparks = 10;
     var r = getToastAnchorRect();
     var centers = [
       { x: r.left + 24, y: r.top + 28 },
@@ -375,11 +376,16 @@ function ensureToastWrap() {
       if (!isNaN(v) && v >= 1) mx = Math.max(1, Math.min(5, v));
       else mx = 2;
     }
+    // Keep compact screens and short windows from being covered by a stack.
+    if (window.innerWidth <= 600 || window.innerHeight <= 650) return 1;
     return mx;
   }
 
   var _oaToastQueue = [];
   var _oaActiveToasts = 0;
+  var _oaQueuedIds = Object.create(null);
+  var _oaAckInFlight = 0;
+  var _oaPendingMemory = [];
 
   // Persist toasts across full page loads.
   // Why: FreeScout sometimes performs full reloads and our AJAX endpoint marks unlocks as seen.
@@ -410,7 +416,7 @@ function ensureToastWrap() {
   }
 
   function readPending() {
-    if (!storageAvailable()) return [];
+    if (!storageAvailable()) return _oaPendingMemory.slice();
     try {
       var raw = window.sessionStorage.getItem(OA_STORAGE_KEY);
       if (!raw) return [];
@@ -427,6 +433,7 @@ function ensureToastWrap() {
   }
 
   function writePending(items) {
+    _oaPendingMemory = (items || []).slice();
     if (!storageAvailable()) return;
     try {
       var payload = { ts: Date.now(), items: items || [] };
@@ -607,48 +614,94 @@ function ensureToastWrap() {
   }
 
   function markSeenIds(ids, cb) {
-    if (!ids || !ids.length) { if (cb) cb(); return; }
-    if (typeof fsAjax !== 'function') { if (cb) cb(); return; }
-
-    // Hard safety: never send non-numeric IDs (e.g. demo toast uses id "demo").
-    // Postgres will throw invalid bigint syntax otherwise.
-    var safeIds = [];
-    for (var i = 0; i < ids.length; i++) {
-      var v = ids[i];
-      if (typeof v === 'number' && isFinite(v)) { safeIds.push(v); continue; }
-      if (typeof v === 'string' && /^\d+$/.test(v)) { safeIds.push(parseInt(v, 10)); continue; }
+    var safeIds = (ids || []).filter(function (v) {
+      return /^\d+$/.test(String(v)) && Number(v) > 0;
+    });
+    if (!safeIds.length) { cb(true); return; }
+    if (typeof fsAjax !== 'function') { cb(false); return; }
+    var url = window.OVERFLOWACHIEVEMENT_MARK_SEEN_URL || (getBaseUrl() + '/modules/overflowachievement/mark-seen');
+    _oaAckInFlight++;
+    var finished = false;
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+      _oaAckInFlight = Math.max(0, _oaAckInFlight - 1);
+      cb(ok);
     }
-    if (!safeIds.length) { if (cb) cb(); return; }
-    var base = getBaseUrl();
-    var markSeenUrl = (window.OVERFLOWACHIEVEMENT_MARK_SEEN_URL) ? String(window.OVERFLOWACHIEVEMENT_MARK_SEEN_URL) : (base + '/modules/overflowachievement/mark-seen');
-    fsAjax({ ids: safeIds }, markSeenUrl, function () {
-      if (cb) cb();
-    }, true, function () {
-      if (cb) cb();
-    }, { method: 'post' });
+    try {
+      fsAjax({ ids: safeIds }, url, function (resp) {
+        finish(!!(resp && resp.ok));
+      }, true, function () { finish(false); }, { method: 'post' });
+    } catch (e) { finish(false); }
   }
 
-  
+  // A card owns a single timer, with independent hover, focus and visibility pauses.
+  function armToastTimer(toast, duration, onElapsed) {
+    if (!duration) return; // Sticky means the user explicitly dismisses this card.
+    var remaining = duration, started = 0;
+    var running = false;
+    var paused = { hover: false, focus: false, hidden: !!document.hidden };
+    var life = toast.querySelector('.oa-toast-lifetime span');
+    function paint(active) {
+      if (!life) return;
+      life.style.transition = 'none';
+      life.style.transform = 'scaleX(' + Math.max(0, remaining / duration) + ')';
+      if (active) {
+        void life.offsetWidth;
+        life.style.transition = 'transform ' + remaining + 'ms linear';
+        life.style.transform = 'scaleX(0)';
+      }
+    }
+    function stop() {
+      if (!running) return;
+      clearTimeout(toast._oaTimer);
+      toast._oaTimer = null;
+      remaining = Math.max(0, remaining - (Date.now() - started));
+      running = false;
+      paint(false);
+    }
+    function sync() {
+      if (toast._oaClosed || paused.hover || paused.focus || paused.hidden) { stop(); return; }
+      if (running) return;
+      if (remaining <= 0) { onElapsed(); return; }
+      started = Date.now();
+      running = true;
+      paint(true);
+      toast._oaTimer = setTimeout(function () {
+        running = false;
+        toast._oaTimer = null;
+        remaining = 0;
+        onElapsed();
+      }, remaining);
+    }
+    function visibility() { paused.hidden = !!document.hidden; sync(); }
+    toast.addEventListener('mouseenter', function () { paused.hover = true; sync(); });
+    toast.addEventListener('mouseleave', function () { paused.hover = false; sync(); });
+    toast.addEventListener('focusin', function () { paused.focus = true; sync(); });
+    toast.addEventListener('focusout', function (e) {
+      if (e.relatedTarget && toast.contains(e.relatedTarget)) return;
+      paused.focus = false; sync();
+    });
+    document.addEventListener('visibilitychange', visibility);
+    toast._oaStopTimer = function () {
+      stop();
+      document.removeEventListener('visibilitychange', visibility);
+    };
+    if (life) life.parentNode.hidden = false;
+    sync();
+  }
+
 function closeToast(toast, done) {
-  if (!toast) { if (done) done(); return; }
-  if (toast._oaClosed) { if (done) done(); return; }
+  if (!toast || toast._oaClosed) return;
   toast._oaClosed = true;
-  try {
-    if (toast._oaTimer) { clearTimeout(toast._oaTimer); toast._oaTimer = null; }
-  } catch (e) {}
-  try { toast.classList.add('oa-toast-out'); } catch (e) {}
+  if (toast._oaStopTimer) toast._oaStopTimer();
+  toast.classList.add('oa-toast-out');
   setTimeout(function () {
-    try {
-      if (toast && toast.parentNode) toast.parentNode.removeChild(toast);
-    } catch (e) {}
+    if (toast.parentNode) toast.parentNode.removeChild(toast);
     if (done) done();
-  }, 260);
+  }, prefersReducedMotion() ? 0 : 220);
 }
 
-// --- Single "identity" toast (one DOM node) that updates as the queue advances ---
-var _oaToastSingleton = null;
-var _oaToastCurrent = null; // { item, stat }
-var _oaToastAnimating = false;
 // Last known stat snapshot from the most recent poll. Used to animate XP/level
 // changes smoothly when multiple unlocks arrive in a burst.
 var _oaLastKnownStat = null;
@@ -677,151 +730,17 @@ function writeLastStatCache(stat) {
 // Bootstrap from cache immediately.
 _oaLastKnownStat = readLastStatCache();
 
-// Secondary "Level Up" toast (stacked under the main achievement toast)
-var _oaLevelToast = null;
-
-function ensureLevelToast() {
-  if (_oaLevelToast && document.body.contains(_oaLevelToast)) return _oaLevelToast;
+// One markup and lifecycle for sequential and stacked notifications.
+function createToastNode() {
   var wrap = ensureToastWrap();
   var node = document.createElement('div');
   node.innerHTML = ''
-    + '<div class="oa-level-toast" style="display:none">'
-    + '  <div class="oa-level-toast-inner">'
-    + '    <div class="oa-level-toast-badge">▲</div>'
-    + '    <div class="oa-level-toast-text">'
-    + '      <div class="oa-level-toast-title">' + escapeHtml(t('level_up', 'Level Up!')) + '</div>'
-    + '      <div class="oa-level-toast-sub">' + escapeHtml(t('lv_short', 'Lv')) + ' <span data-oa-lv="from">0</span> → <span data-oa-lv="to">0</span></div>'
-    + '    </div>'
-    + '  </div>'
-    + '</div>';
-  _oaLevelToast = node.firstChild;
-  // Ensure it is stacked *under* the main achievement toast.
-  // If created before the main toast, insert it after once the singleton exists.
-  if (_oaToastSingleton && wrap.contains(_oaToastSingleton)) {
-    wrap.insertBefore(_oaLevelToast, _oaToastSingleton.nextSibling);
-  } else {
-    wrap.appendChild(_oaLevelToast);
-  }
-  return _oaLevelToast;
-}
-
-function showLevelToast(prevStat, nextStat) {
-  if (!prevStat || !nextStat) return;
-  if (typeof prevStat.level === 'undefined' || typeof nextStat.level === 'undefined') return;
-  var fromLv = fmtInt(prevStat.level);
-  var toLv = fmtInt(nextStat.level);
-  if (fromLv === null || toLv === null) return;
-  if (toLv <= fromLv) return;
-
-  var toast = ensureLevelToast();
-  var fromEl = toast.querySelector('[data-oa-lv="from"]');
-  var toEl = toast.querySelector('[data-oa-lv="to"]');
-  if (fromEl) fromEl.textContent = String(fromLv);
-  if (toEl) toEl.textContent = String(toLv);
-
-  if (toast._oaTimer) { clearTimeout(toast._oaTimer); toast._oaTimer = null; }
-  toast.classList.remove('oa-level-toast-out');
-  toast.style.display = 'block';
-
-  toast._oaTimer = setTimeout(function () {
-    toast.classList.add('oa-level-toast-out');
-    setTimeout(function () {
-      toast.style.display = 'none';
-    }, 260);
-  }, 3200);
-}
-
-function ensureToastSingleton() {
-  if (_oaToastSingleton && document.body.contains(_oaToastSingleton)) return _oaToastSingleton;
-
-  var wrap = ensureToastWrap();
-  var node = document.createElement('div');
-  node.innerHTML = ''
-	  + '<div class="oa-toast oa-r-common oa-toast-single">'
-	  + '  <div class="oa-toast-fx oa-toast-fx-left" aria-hidden="true"></div>'
-	  + '  <div class="oa-toast-fx oa-toast-fx-right" aria-hidden="true"></div>'
-	  + '  <div class="oa-toast-clip">'
-	  + '    <button type="button" class="oa-toast-dismiss" aria-label="' + escapeHtml(t('dismiss', 'Dismiss')) + '">×</button>'
-	  + '    <div class="oa-toast-top">'
-	  + '      <div class="oa-toast-icon" data-oa-slot="icon"></div>'
-	  + '      <div class="oa-toast-head">'
-	  + '        <div class="oa-toast-headline" data-oa-slot="headline"></div>'
-	  + '        <div class="oa-toast-title" data-oa-slot="title"></div>'
-	  + '      </div>'
-	  + '      <div class="oa-toast-right">'
-	  + '        <div class="oa-toast-rarity" data-oa-slot="rarity"></div>'
-	  + '        <div class="oa-toast-count" data-oa-slot="count"></div>'
-	  + '      </div>'
-	  + '    </div>'
-	  + '    <div class="oa-toast-body">'
-	  + '      <div data-oa-slot="quote"></div>'
-	  + '      <div class="oa-toast-meta">'
-	  + '        <div class="oa-toast-pills" data-oa-slot="pills"></div>'
-	  + '        <div class="oa-toast-to-next" data-oa-slot="toNext"></div>'
-	  + '      </div>'
-	  + '      <div class="oa-toast-progress" aria-hidden="true"><span data-oa-slot="bar" style="transform:scaleX(0)"></span></div>'
-	  + '      <div class="oa-toast-actions">'
-	  + '        <a class="oa-toast-btn" data-oa-slot="btn" href="#">' + escapeHtml(t('view_trophies', 'View trophies')) + '</a>'
-	  + '      </div>'
-	  + '    </div>'
-	  + '  </div>'
-	  + '</div>';
-  _oaToastSingleton = node.firstChild;
-  // Ensure main achievement toast is always the first item in the stack.
-  if (_oaLevelToast && wrap.contains(_oaLevelToast)) {
-    wrap.insertBefore(_oaToastSingleton, _oaLevelToast);
-  } else {
-    wrap.appendChild(_oaToastSingleton);
-  }
-
-  // Dismiss closes the whole sequence and marks everything visible/queued as seen.
-  var btn = _oaToastSingleton.querySelector('.oa-toast-dismiss');
-  if (btn) {
-    btn.addEventListener('click', function (e) {
-      e.preventDefault();
-      var ids = [];
-      if (_oaToastCurrent) {
-        if (_oaToastCurrent.ids && _oaToastCurrent.ids.length) {
-          Array.prototype.push.apply(ids, _oaToastCurrent.ids);
-        } else if (_oaToastCurrent.item && typeof _oaToastCurrent.item.id !== 'undefined') {
-          ids.push(_oaToastCurrent.item.id);
-        }
-      }
-      // Also include anything left in the in-memory queue.
-      for (var i = 0; i < _oaToastQueue.length; i++) {
-        if (_oaToastQueue[i] && _oaToastQueue[i].ids && _oaToastQueue[i].ids.length) {
-          Array.prototype.push.apply(ids, _oaToastQueue[i].ids);
-        } else if (_oaToastQueue[i] && _oaToastQueue[i].item && typeof _oaToastQueue[i].item.id !== 'undefined') {
-          ids.push(_oaToastQueue[i].item.id);
-        }
-      }
-      // Clear pending storage for those ids.
-      ids.forEach(function (id) { removePendingById(id); });
-      _oaToastQueue = [];
-      _oaActiveToasts = 0;
-      markSeenIds(ids);
-      closeToast(_oaToastSingleton, function () {
-        _oaToastSingleton = null;
-        _oaToastCurrent = null;
-      });
-    });
-  }
-
-  return _oaToastSingleton;
-}
-
-function createToastNodeForStack(next) {
-  var wrap = ensureToastWrap();
-  var node = document.createElement('div');
-  node.innerHTML = ''
-    + '<div class="oa-toast oa-r-common oa-toast-stack-item">'
-    + '  <div class="oa-toast-fx oa-toast-fx-left" aria-hidden="true"></div>'
-    + '  <div class="oa-toast-fx oa-toast-fx-right" aria-hidden="true"></div>'
+    + '<div class="oa-toast oa-r-common" role="group" aria-label="' + escapeHtml(t('achievement', 'Achievement')) + '">'
     + '  <div class="oa-toast-clip">'
     + '    <button type="button" class="oa-toast-dismiss" aria-label="' + escapeHtml(t('dismiss', 'Dismiss')) + '">×</button>'
     + '    <div class="oa-toast-top">'
     + '      <div class="oa-toast-icon" data-oa-slot="icon"></div>'
-    + '      <div class="oa-toast-head">'
+    + '      <div class="oa-toast-head" role="status" aria-live="polite" aria-atomic="true">'
     + '        <div class="oa-toast-headline" data-oa-slot="headline"></div>'
     + '        <div class="oa-toast-title" data-oa-slot="title"></div>'
     + '      </div>'
@@ -831,6 +750,7 @@ function createToastNodeForStack(next) {
     + '      </div>'
     + '    </div>'
     + '    <div class="oa-toast-body">'
+    + '      <div class="oa-toast-level-up" data-oa-slot="levelUp" hidden></div>'
     + '      <div data-oa-slot="quote"></div>'
     + '      <div class="oa-toast-meta">'
     + '        <div class="oa-toast-pills" data-oa-slot="pills"></div>'
@@ -841,30 +761,11 @@ function createToastNodeForStack(next) {
     + '        <a class="oa-toast-btn" data-oa-slot="btn" href="#">' + escapeHtml(t('view_trophies', 'View trophies')) + '</a>'
     + '      </div>'
     + '    </div>'
+    + '    <div class="oa-toast-lifetime" aria-hidden="true" hidden><span></span></div>'
     + '  </div>'
     + '</div>';
-
   var toast = node.firstChild;
   wrap.appendChild(toast);
-
-  var btn = toast.querySelector('.oa-toast-dismiss');
-  if (btn) {
-    btn.addEventListener('click', function (e) {
-      e.preventDefault();
-      try { if (toast._oaTimer) { clearTimeout(toast._oaTimer); toast._oaTimer = null; } } catch (e2) {}
-      var ids = (next && next.ids && next.ids.length) ? next.ids : (next && next.item && typeof next.item.id !== 'undefined' ? [next.item.id] : []);
-      if (ids && ids.length) {
-        ids.forEach(function (id) { removePendingById(id); });
-        if (next && next.item && typeof next.item.id === 'string' && next.item.id.indexOf('batch_') === 0) removePendingById(next.item.id);
-        markSeenIds(ids);
-      }
-      closeToast(toast, function () {
-        _oaActiveToasts = Math.max(0, _oaActiveToasts - 1);
-        processToastQueue();
-      });
-    });
-  }
-
   return toast;
 }
 
@@ -879,7 +780,7 @@ function animateNumber(el, from, to, ms) {
   if (!el) return;
   from = fmtInt(from); to = fmtInt(to);
   if (from === null || to === null) { el.textContent = String(to === null ? '' : to); return; }
-  if (ms <= 0 || from === to) { el.textContent = String(to); return; }
+  if (prefersReducedMotion() || ms <= 0 || from === to) { el.textContent = String(to); return; }
 
   // Cancel any in-flight animation on this element.
   el._oaAnimId = (el._oaAnimId || 0) + 1;
@@ -927,7 +828,7 @@ function setToastThemeClass(toast, item) {
     .replace(/\boa-r-(common|rare|epic|legendary)\b/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  toast.className += ' ' + rarity + ' oa-toast-single';
+  toast.className += ' ' + rarity;
 }
 
 function updateToastContent(toast, item, stat, prevStat) {
@@ -942,6 +843,7 @@ function updateToastContent(toast, item, stat, prevStat) {
   var $toNext = toast.querySelector('[data-oa-slot="toNext"]');
   var $bar = toast.querySelector('[data-oa-slot="bar"]');
   var $btn = toast.querySelector('[data-oa-slot="btn"]');
+  var $levelUp = toast.querySelector('[data-oa-slot="levelUp"]');
 
   // --- Minimal safe render first (never allow a blank toast) ---
   var safeItem = item || {};
@@ -961,6 +863,13 @@ function updateToastContent(toast, item, stat, prevStat) {
   try { if ($title) $title.textContent = safeTitle; } catch (e) {}
   try { if ($rarity) $rarity.textContent = safeRarityText; } catch (e) {}
   try { if ($count) $count.textContent = ''; } catch (e) {}
+
+  var fromLevel = fmtInt(prevStat && prevStat.level), toLevel = fmtInt(stat && stat.level);
+  var leveledUp = fromLevel !== null && toLevel !== null && toLevel > fromLevel;
+  if ($levelUp && leveledUp) {
+    $levelUp.hidden = false;
+    $levelUp.textContent = t('level_up', 'Level Up!') + ' · ' + fromLevel + ' → ' + toLevel;
+  }
 
   // Everything below is "nice to have". Guard hard so one bug doesn't wipe the toast UI.
   try {
@@ -1022,7 +931,7 @@ function updateToastContent(toast, item, stat, prevStat) {
         var fromLv2 = fmtInt(prevLv);
         var toLv2 = fmtInt(level);
         var lvPill = $pills.querySelector('.oa-pill-lv');
-        if (lvPill && fromLv2 !== null && toLv2 !== null && toLv2 > fromLv2) {
+        if (!prefersReducedMotion() && lvPill && fromLv2 !== null && toLv2 !== null && toLv2 > fromLv2) {
           lvPill.classList.remove('oa-pill-pulse');
           try { lvPill.offsetWidth; } catch (e) {}
           lvPill.classList.add('oa-pill-pulse');
@@ -1075,7 +984,9 @@ function updateToastContent(toast, item, stat, prevStat) {
 
       function waAnimate(fromS, toS, dur) {
         try {
-          if (!$bar.animate) return false;
+          if (!$bar.animate || prefersReducedMotion()) return false;
+          if ($bar._oaWaAnim) $bar._oaWaAnim.cancel();
+          $bar.style.transform = 'scaleX(' + toS + ')';
           $bar._oaWaAnim = $bar.animate(
             [{ transform: 'scaleX(' + fromS + ')' }, { transform: 'scaleX(' + toS + ')' }],
             { duration: dur, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }
@@ -1098,7 +1009,9 @@ function updateToastContent(toast, item, stat, prevStat) {
         }
       } catch (e) {}
 
-      if (toVal < fromVal) {
+      if (prefersReducedMotion()) {
+        $bar.style.transform = 'scaleX(' + toScale + ')';
+      } else if (toVal < fromVal) {
         // Rollover case (leveled up): fill to 100%, reset, then animate to new progress.
         // Prefer WAAPI when available (prevents "no animation" in some webviews).
         if (!waAnimate(fromScale, 1, 520)) {
@@ -1125,7 +1038,7 @@ function updateToastContent(toast, item, stat, prevStat) {
             }
           }, 30);
           $bar._oaTimers.push(t2);
-        }, 420);
+        }, 550);
         $bar._oaTimers.push(t1);
       } else {
         // Normal accumulation: animate from previous progress to new progress.
@@ -1145,7 +1058,7 @@ function updateToastContent(toast, item, stat, prevStat) {
     setToastThemeClass(toast, safeItem);
 
     // Celebration (big moments only)
-    if (shouldCelebrate(safeItem)) {
+    if (shouldCelebrate(safeItem) || (leveledUp && !prefersReducedMotion() && !document.hidden && window.OVERFLOWACHIEVEMENT_EFFECT && window.OVERFLOWACHIEVEMENT_EFFECT !== 'off')) {
       if (window.OVERFLOWACHIEVEMENT_EFFECT === 'fireworks') fireworksBurst();
       else confettiBurst();
     }
@@ -1183,155 +1096,50 @@ function toastCountText(item, queuedLeft) {
 }
 
 
-function showNextToastStacked() {
-  if (!_oaToastQueue.length) return;
+function showNextToast() {
   var next = _oaToastQueue.shift();
-  var toast = createToastNodeForStack(next);
+  if (!next) return;
+  _oaActiveToasts++;
+  var toast = createToastNode();
+  updateToastContent(toast, next.item, next.stat, next.prevStat || next.stat);
+  try { if (!document.hidden) playUnlockSound(next.item); } catch (e) {}
+  var count = toast.querySelector('[data-oa-slot="count"]');
+  if (count) count.textContent = toastCountText(next.item, _oaToastQueue.length);
 
-  var prevStat = (next && next.prevStat) ? next.prevStat : (next && next.stat ? next.stat : null);
-  updateToastContent(toast, next.item, next.stat, prevStat);
-
-  // Optional audio feedback (kept lightweight; never throws).
-  try { playUnlockSound(next && next.item ? next.item : null); } catch (e) {}
-
-  // Count indicator: remaining queued beyond the visible stack.
-  try {
-    var left = _oaToastQueue.length;
-    var cEl = toast.querySelector('[data-oa-slot="count"]');
-    if (cEl) cEl.textContent = toastCountText(next && next.item ? next.item : null, left);
-  } catch (e) {}
-
-  var duration = currentDurationMs();
-  if (toast._oaTimer) { clearTimeout(toast._oaTimer); toast._oaTimer = null; }
-  if (duration > 0) {
-    toast._oaTimer = setTimeout(function () {
-      var idsToMark = (next && next.ids && next.ids.length) ? next.ids : (next && next.item && typeof next.item.id !== 'undefined' ? [next.item.id] : []);
-      if (idsToMark.length) {
-        idsToMark.forEach(function (id) { removePendingById(id); });
-        if (next && next.item && typeof next.item.id === 'string' && next.item.id.indexOf('batch_') === 0) {
-          removePendingById(next.item.id);
-        }
-        markSeenIds(idsToMark);
-      }
-      closeToast(toast, function () {
-        _oaActiveToasts = Math.max(0, _oaActiveToasts - 1);
-        processToastQueue();
-      });
-    }, duration);
-  }
-}
-
-function showNextToastInSequence() {
-  if (_oaToastAnimating) return;
-  if (maxVisibleToasts() > 1) {
-    // Stacked mode: each toast is its own DOM node; no singleton updates.
-    showNextToastStacked();
-    return;
-  }
-  if (!_oaToastQueue.length) {
-    // Nothing left; close if non-sticky.
-    var dur = currentDurationMs();
-    if (dur === 0) return;
-    if (_oaToastSingleton && _oaToastSingleton._oaTimer) {
-      clearTimeout(_oaToastSingleton._oaTimer);
-      _oaToastSingleton._oaTimer = null;
-    }
-    // Give a tiny grace period; then close.
-    if (_oaToastSingleton) {
-      _oaToastSingleton._oaTimer = setTimeout(function () {
-        closeToast(_oaToastSingleton, function () {
-          _oaToastSingleton = null;
-          _oaToastCurrent = null;
-        });
-      }, Math.max(800, Math.min(1800, dur)));
-    }
-    return;
-  }
-
-  _oaToastAnimating = true;
-  var next = _oaToastQueue.shift();
-  var toast = ensureToastSingleton();
-
-  // Determine prev stat snapshot for animation.
-  // Prefer the "before" snapshot captured at poll-time (next.prevStat), otherwise
-  // fall back to the last displayed toast stat.
-  var prevStat = (next && next.prevStat) ? next.prevStat
-    : (_oaToastCurrent ? _oaToastCurrent.stat : (next && next.stat ? next.stat : null));
-  _oaToastCurrent = { item: next.item, stat: next.stat, ids: next.ids || [] };
-
-  // If leveling happened between prevStat and next.stat, show a separate level-up toast.
-  try { showLevelToast(prevStat, next.stat); } catch (e) {}
-
-  updateToastContent(toast, next.item, next.stat, prevStat);
-
-  // Optional audio feedback.
-  try { playUnlockSound(next && next.item ? next.item : null); } catch (e0) {}
-
-  // Queue indicator: helps users understand bursts without stacking multiple cards.
-  try {
-    var left = _oaToastQueue.length;
-    var cEl = toast.querySelector('[data-oa-slot="count"]');
-    if (cEl) {
-      cEl.textContent = toastCountText(next && next.item ? next.item : null, left);
-    }
-  } catch (e) {}
-
-  // Reset timer for this item
-  if (toast._oaTimer) { clearTimeout(toast._oaTimer); toast._oaTimer = null; }
-
-  var duration = currentDurationMs();
-  if (duration > 0) {
-    toast._oaTimer = setTimeout(function () {
-      // Mark this item seen + remove from pending, then advance.
-      var idsToMark = (next && next.ids && next.ids.length) ? next.ids : (next && next.item && typeof next.item.id !== 'undefined' ? [next.item.id] : []);
-      if (idsToMark.length) {
-        idsToMark.forEach(function (id) { removePendingById(id); });
-        // Server-batched pending records use a synthetic string id (e.g. "batch_...").
-        if (next && next.item && typeof next.item.id === 'string' && next.item.id.indexOf('batch_') === 0) {
-          removePendingById(next.item.id);
-        }
-        markSeenIds(idsToMark);
-      }
+  function dismiss() {
+    if (toast._oaClosed) return;
+    // Do not mark unseen/queued trophies as read when dismissing a visible card.
+    closeToast(toast, function () {
       _oaActiveToasts = Math.max(0, _oaActiveToasts - 1);
-      _oaToastAnimating = false;
-      showNextToastInSequence();
-    }, duration);
-  } else {
-    // Sticky: still allow queue to advance automatically after a short animation delay
-    setTimeout(function () {
-      // Do not mark seen until dismissed or advanced by duration (sticky has no duration),
-      // but we *do* advance through queue to keep the "XP climbing" feeling.
-      var idsToMark2 = (next && next.ids && next.ids.length) ? next.ids : (next && next.item && typeof next.item.id !== 'undefined' ? [next.item.id] : []);
-      if (idsToMark2.length) {
-        idsToMark2.forEach(function (id) { removePendingById(id); });
-        if (next && next.item && typeof next.item.id === 'string' && next.item.id.indexOf('batch_') === 0) {
-          removePendingById(next.item.id);
-        }
-        markSeenIds(idsToMark2);
+      processToastQueue();
+    });
+    markSeenIds(next.ids, function (ok) {
+      if (ok) {
+        next.ids.forEach(removePendingById);
+        if (next.item && typeof next.item.id !== 'undefined') removePendingById(next.item.id);
       }
-      _oaActiveToasts = Math.max(0, _oaActiveToasts - 1);
-      _oaToastAnimating = false;
-      showNextToastInSequence();
-    }, 850);
+      next.ids.forEach(function (id) { delete _oaQueuedIds[String(id)]; });
+      // Failed acknowledgements stay pending and can be retried by the next poll.
+    });
   }
 
-  // Allow another update soon (so a burst of unlocks feels continuous)
-  setTimeout(function () { _oaToastAnimating = false; }, 80);
+  toast.querySelector('.oa-toast-dismiss').addEventListener('click', dismiss);
+  toast.querySelector('[data-oa-slot="btn"]').addEventListener('click', dismiss);
+  armToastTimer(toast, next.item.id === 'demo' ? 8000 : currentDurationMs(), dismiss);
 }
 
 function processToastQueue() {
-  var limit = maxVisibleToasts(); // still 1
-  while (_oaActiveToasts < limit && _oaToastQueue.length) {
-    _oaActiveToasts++;
-    showNextToastInSequence();
-    if (limit === 1) break;
-  }
+  var limit = maxVisibleToasts();
+  while (_oaActiveToasts < limit && _oaToastQueue.length) showNextToast();
 }
 
-function enqueueToast(item, stat, ids) {
-  // Backwards compatible signature: enqueueToast(item, stat, ids, prevStat)
-  var prevStat = arguments.length >= 4 ? arguments[3] : null;
-  _oaToastQueue.push({ item: item, stat: stat, prevStat: prevStat, ids: (ids && ids.length ? ids : (item && typeof item.id !== 'undefined' ? [item.id] : [])) });
+function enqueueToast(item, stat, ids, prevStat) {
+  if (!item) return;
+  ids = ids && ids.length ? ids : (typeof item.id !== 'undefined' ? [item.id] : []);
+  // A server batch can be returned again before acknowledgement. Never enqueue it twice.
+  if (ids.some(function (id) { return _oaQueuedIds[String(id)]; })) return;
+  ids.forEach(function (id) { _oaQueuedIds[String(id)] = true; });
+  _oaToastQueue.push({ item: item, stat: stat, prevStat: prevStat, ids: ids });
   processToastQueue();
 }
 
@@ -1353,7 +1161,7 @@ function enqueueFromPending(stat, prevStat) {
           bi = Object.assign({}, it.item);
           bi.id = it.id;
         } catch (e) {}
-        enqueueToast(bi, it.stat || st, it.ids, prevStat);
+        enqueueToast(bi, it.stat || st, it.ids, it.prevStat || prevStat);
         continue;
       }
 
@@ -1428,6 +1236,8 @@ function addToBatch(items, stat, prevStat) {
     // Do not poll when not logged in.
     if (!getAuthUserId()) return;
 
+    // Drain the current delivery before polling the same unacknowledged server rows.
+    if (document.hidden || _oaActiveToasts || _oaToastQueue.length || _oaBatch.items.length || _oaAckInFlight) return;
     if (window.__oa_fetching_unseen) return;
     window.__oa_fetching_unseen = true;
 
@@ -1459,8 +1269,9 @@ function addToBatch(items, stat, prevStat) {
       if (resp.item && resp.ids && resp.ids.length) {
         oaPollActive();
         var bid = 'batch_' + String(resp.ids.join('_'));
-        upsertPending([{ id: bid, item: resp.item, stat: stat, ids: resp.ids }]);
-        enqueueFromPending(stat, _oaLastKnownStat || prevFromServer);
+        var batchStat = resp.item.stat || (resp.item.batch_items && resp.item.batch_items.length ? resp.item.batch_items[resp.item.batch_items.length - 1].stat : null) || stat;
+        upsertPending([{ id: bid, item: resp.item, stat: batchStat, ids: resp.ids, prevStat: prevFromServer || _oaLastKnownStat }]);
+        enqueueFromPending(batchStat, prevFromServer || _oaLastKnownStat);
         if (stat) { _oaLastKnownStat = stat; writeLastStatCache(stat); }
         return;
       }
@@ -1474,7 +1285,7 @@ function addToBatch(items, stat, prevStat) {
       oaPollActive();
 
       // "Before" snapshot for smooth animations.
-      var prevStatSnapshot = _oaLastKnownStat || prevFromServer;
+      var prevStatSnapshot = prevFromServer || _oaLastKnownStat;
       // Store rich payload so content (meta/progress) survives reload.
       var packed = [];
       for (var i = 0; i < resp.items.length; i++) {
@@ -1694,19 +1505,8 @@ function addToBatch(items, stat, prevStat) {
       window.OVERFLOWACHIEVEMENT_EFFECT = compat ? effect : 'off';
     }
 
-    function clearToastQueueAndActive() {
-      _oaToastQueue = [];
-      _oaActiveToasts = 0;
-      var wrap = document.querySelector('.oa-toast-wrap');
-      if (wrap) {
-        while (wrap.firstChild) {
-          try { wrap.removeChild(wrap.firstChild); } catch (e) { break; }
-        }
-      }
-    }
-
     function demoToast() {
-      clearToastQueueAndActive();
+      // Preview never removes real pending notifications.
       var base = getBaseUrl();
       var demo = {
         id: 'demo',
@@ -1719,7 +1519,7 @@ function addToBatch(items, stat, prevStat) {
         is_level_up: true
       };
       var stat = { level: 12, xp_total: 4200, progress: 62, cur_min: 3500, next_min: 5000 };
-      enqueueToast(demo, stat);
+      enqueueToast(demo, stat, ['demo'], { level: 11, xp_total: 3450, cur_min: 3000, next_min: 3500 });
     }
 
     // Settings: Advanced toggles (progressive enhancement)
