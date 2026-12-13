@@ -656,6 +656,7 @@ function ensureToastWrap() {
       return; // Sticky means the user explicitly dismisses this card.
     }
     var remaining = restored ? restored.remaining : duration, started = 0;
+    if (remaining <= 0) { onElapsed(); return; }
     var running = false;
     var paused = { hover: false, focus: false, hidden: !!document.hidden, navigation: false };
     var life = toast.querySelector('.oa-toast-lifetime span');
@@ -1038,7 +1039,7 @@ function updateToastContent(toast, item, stat, prevStat, resumed) {
 
       // Add a brief sweep/glow when we hit the cap or roll over.
       try {
-        if ($barWrap) {
+        if ($barWrap && !resumed && !prefersReducedMotion()) {
           var hitCap = (toVal >= 99.8) || (toVal < fromVal);
           if (hitCap) {
             $barWrap.classList.remove('oa-bar-sweep');
@@ -1159,9 +1160,9 @@ function showNextToast() {
     saveToastTimer(timerKey, { duration: (restored && restored.duration) || currentDurationMs() || 1, remaining: 0, deadline: null });
     markSeenIds(next.ids, function (ok) {
       if (ok) {
-        saveToastTimer(timerKey, null);
         next.ids.forEach(removePendingById);
         if (next.item && typeof next.item.id !== 'undefined') removePendingById(next.item.id);
+        saveToastTimer(timerKey, null);
       }
       next.ids.forEach(function (id) { delete _oaQueuedIds[String(id)]; });
       // Failed acknowledgements stay pending and can be retried by the next poll.
