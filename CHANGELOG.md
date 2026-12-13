@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.16 — UNRELEASED
+
+### Fixed
+
+- Adapts the navbar level badge, cards, progress panels, filters and achievement details to FreeScout 1.8.255's native appearance tokens.
+- Preserves configurable achievement toast themes and reward logic.
+
 ## 2.0.15 — 2026-09-09
 
 ### Fixed

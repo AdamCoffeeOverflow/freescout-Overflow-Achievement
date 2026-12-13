@@ -86,6 +86,8 @@ Built-in achievement titles/descriptions, trigger labels, and core UI strings ar
 Note: the new locale packs include English fallback quote libraries for now, so quote text remains readable everywhere while full per-locale quote translation can be expanded incrementally.
 
 ## Compatibility With Freescout Module(s)
+
+- FreeScout 1.8.255: the navbar level badge and achievement workspace use the core light/dark appearance tokens. Existing toast themes remain independent. Source checked; live FreeScout verification pending.
 - Teams Module
 - Custom Field Module
 
