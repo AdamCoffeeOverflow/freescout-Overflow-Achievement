@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.17 — UNRELEASED
+
+- Restore access via the Account menu and add a direct admin settings entry alongside the existing navigation.
+- Load versioned frontend assets without relying on cached Minify bundles, including when Achievement is disabled in settings.
+- Refresh the progress, trophies and leaderboard workspaces using shared navigation and native theme colors.
+- Add searchable trophy filtering, visible locked-trophy progress and keyboard-accessible details.
+- Preserve reward logic, existing settings and database schema. Live FreeScout 1.8.255 validation remains pending.
+
 ## 2.0.16 — UNRELEASED
 
 ### Fixed
