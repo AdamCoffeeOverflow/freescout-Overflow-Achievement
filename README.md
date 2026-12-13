@@ -18,7 +18,7 @@ Over 100+ triggers to motivate users to unlock these trophies and compete intern
 ## 2.0.17
 
 - Open My Progress, Trophies and Leaderboard from the Achievement menu or your Account menu.
-- Administrators can open Achievement settings directly under Manage.
+- Administrators can configure Achievement under **Manage → Settings → Achievement**.
 - Responsive native-theme workspace, trophy search and keyboard-accessible details.
 - Missing-table recovery, preserved historical quotes, reduced-motion support and faster high-XP level calculations.
 - No new database migration. Live FreeScout 1.8.255 verification remains required.
