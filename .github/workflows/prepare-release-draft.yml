@@ -44,6 +44,11 @@ jobs:
           assert files and len(files)==len(set(files))
           assert all(p.startswith(module+'/') for p in files)
           paths={p[len(module)+1:] for p in files}
+          # The previous release included repository metadata. Strip only known
+          # repository/development artifacts, never runtime paths.
+          excluded={p for p in paths if pathlib.PurePosixPath(p).parts[0] in {'.gitattributes','.gitignore','.github','scripts','tests','node_modules'} or pathlib.PurePosixPath(p).name in {'.DS_Store','Thumbs.db'}}
+          print('Removed previous archive development metadata:',sorted(excluded))
+          paths-=excluded
           changed=set(json.loads(os.environ['CHANGED']))
           assert changed <= paths, 'Changed files missing from previous package: '+str(changed-paths)
           forbidden={'.git','.github','.gitignore','.gitattributes','.env','__MACOSX','.DS_Store','scripts','tests','node_modules'}
@@ -58,8 +63,8 @@ jobs:
                   z.write(p,module+'/'+p)
           with zipfile.ZipFile(target) as z:
               assert z.testzip() is None
-              assert set(z.namelist())==set(files)
-          print('Previous release file inventory matched exactly:',len(files),'files')
+              assert set(z.namelist())=={module+'/'+p for p in paths}
+          print('Previous runtime inventory matched:',len(paths),'files; excluded:',len(excluded))
           
           PY
           cd "$RUNNER_TEMP/release"
